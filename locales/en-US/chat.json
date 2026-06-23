@@ -1309,6 +1309,7 @@
   "workingPanel.browser.title": "Browser",
   "workingPanel.browser.tool.elements_one": "{{count}} element",
   "workingPanel.browser.tool.elements_other": "{{count}} elements",
+  "workingPanel.deployments.buildFailedFallback": "Last build failed; the previous release is still serving.",
   "workingPanel.deployments.copy": "Copy URL",
   "workingPanel.deployments.copySuccess": "Deployment URL copied",
   "workingPanel.deployments.empty": "No deployments in this topic",
