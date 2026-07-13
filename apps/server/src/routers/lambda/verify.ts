@@ -4,7 +4,10 @@ import { TRPCError } from '@trpc/server';
 import { asc, eq } from 'drizzle-orm';
 import { z } from 'zod';
 
-import { wsCompatProcedure } from '@/business/server/trpc-middlewares/workspaceAuth';
+import {
+  requireWorkspaceRoleWhenScoped,
+  wsCompatProcedure,
+} from '@/business/server/trpc-middlewares/workspaceAuth';
 import { AgentOperationModel } from '@/database/models/agentOperation';
 import { FileModel } from '@/database/models/file';
 import { LlmGenerationTracingModel } from '@/database/models/llmGenerationTracing';
@@ -187,6 +190,10 @@ const verifyProcedure = wsCompatProcedure.use(serverDatabase).use(async (opts) =
   });
 });
 
+// Writes: workspace mode requires at least the member role, gating viewers
+// out (read-only role) while personal mode passes through unrestricted.
+const verifyWriteProcedure = verifyProcedure.use(requireWorkspaceRoleWhenScoped('member'));
+
 const publicVerifyReportProcedure = publicProcedure.use(serverDatabase);
 
 const resolveVerifyRun = async (ctx: { runModel: VerifyRunModel }, verifyRunId: string) => {
@@ -226,7 +233,7 @@ const resolveRunByOperation = async (ctx: { runModel: VerifyRunModel }, operatio
 
 export const verifyRouter = router({
   // ---- criteria (reusable atomic standards) ----
-  createCriterion: verifyProcedure
+  createCriterion: verifyWriteProcedure
     .input(
       z.object({
         documentId: z.string().optional(),
@@ -239,13 +246,13 @@ export const verifyRouter = router({
     )
     .mutation(async ({ ctx, input }) => ctx.criterionModel.create(input)),
 
-  deleteCriterion: verifyProcedure
+  deleteCriterion: verifyWriteProcedure
     .input(z.object({ id: z.string() }))
     .mutation(async ({ ctx, input }) => ctx.criterionModel.delete(input.id)),
 
   listCriteria: verifyProcedure.query(async ({ ctx }) => ctx.criterionModel.query()),
 
-  updateCriterion: verifyProcedure
+  updateCriterion: verifyWriteProcedure
     .input(
       z.object({
         id: z.string(),
@@ -263,7 +270,7 @@ export const verifyRouter = router({
     .mutation(async ({ ctx, input }) => ctx.criterionModel.update(input.id, input.value)),
 
   // ---- rubrics (named criteria groups) ----
-  createRubric: verifyProcedure
+  createRubric: verifyWriteProcedure
     .input(
       z.object({
         config: rubricConfigSchema.optional(),
@@ -273,7 +280,7 @@ export const verifyRouter = router({
     )
     .mutation(async ({ ctx, input }) => ctx.rubricModel.create(input)),
 
-  deleteRubric: verifyProcedure
+  deleteRubric: verifyWriteProcedure
     .input(z.object({ id: z.string() }))
     .mutation(async ({ ctx, input }) => ctx.rubricModel.delete(input.id)),
 
@@ -287,7 +294,7 @@ export const verifyRouter = router({
 
   listRubrics: verifyProcedure.query(async ({ ctx }) => ctx.rubricModel.query()),
 
-  setRubricCriteria: verifyProcedure
+  setRubricCriteria: verifyWriteProcedure
     .input(
       z.object({
         criteria: z.array(z.object({ criterionId: z.string(), sortOrder: z.number().optional() })),
@@ -298,7 +305,7 @@ export const verifyRouter = router({
       ctx.rubricModel.setCriteria(input.rubricId, input.criteria),
     ),
 
-  updateRubric: verifyProcedure
+  updateRubric: verifyWriteProcedure
     .input(
       z.object({
         id: z.string(),
@@ -312,14 +319,14 @@ export const verifyRouter = router({
     .mutation(async ({ ctx, input }) => ctx.rubricModel.update(input.id, input.value)),
 
   // ---- per-run plan ----
-  confirmPlan: verifyProcedure
+  confirmPlan: verifyWriteProcedure
     .input(z.object({ operationId: z.string() }))
     .mutation(async ({ ctx, input }) => {
       const run = await ctx.runModel.ensureForOperation(input.operationId);
       return ctx.runModel.confirmPlan(run.id);
     }),
 
-  generateDraftPlan: verifyProcedure
+  generateDraftPlan: verifyWriteProcedure
     .input(
       z.object({
         context: z.string().optional(),
@@ -339,7 +346,7 @@ export const verifyRouter = router({
    * criteria for the user to review/edit. Traced (TRACING_SCENARIOS.VerifyPlanGen),
    * returns drafts only — nothing persisted, no operation needed.
    */
-  generateCriteria: verifyProcedure
+  generateCriteria: verifyWriteProcedure
     .input(
       z.object({
         context: z.string().optional(),
@@ -351,7 +358,7 @@ export const verifyRouter = router({
     .mutation(async ({ ctx, input }) => ctx.planGenerator.generateCriteria(input)),
 
   /** Persist (user-edited) drafts as standalone criteria; returns their ids in order. */
-  createCriteria: verifyProcedure
+  createCriteria: verifyWriteProcedure
     .input(
       z.object({
         drafts: z.array(
@@ -425,14 +432,14 @@ export const verifyRouter = router({
     .input(z.object({ operationId: z.string() }))
     .query(async ({ ctx, input }) => ctx.runModel.getStateByOperation(input.operationId)),
 
-  skipPlan: verifyProcedure
+  skipPlan: verifyWriteProcedure
     .input(z.object({ operationId: z.string() }))
     .mutation(async ({ ctx, input }) => {
       const run = await ctx.runModel.findByOperation(input.operationId);
       if (run) await ctx.runModel.updateStatus(run.id, null);
     }),
 
-  updateDraftItems: verifyProcedure
+  updateDraftItems: verifyWriteProcedure
     .input(z.object({ items: z.array(checkItemSchema), operationId: z.string() }))
     .mutation(async ({ ctx, input }) => {
       const run = await ctx.runModel.ensureForOperation(input.operationId);
@@ -440,7 +447,7 @@ export const verifyRouter = router({
     }),
 
   // ---- results / execution ----
-  executeVerify: verifyProcedure
+  executeVerify: verifyWriteProcedure
     .input(
       z.object({
         batchLlm: z.boolean().optional(),
@@ -482,7 +489,7 @@ export const verifyRouter = router({
     }),
 
   // ---- feedback (data flywheel) ----
-  submitDecision: verifyProcedure
+  submitDecision: verifyWriteProcedure
     .input(z.object({ decision: decisionSchema, resultId: z.string() }))
     .mutation(async ({ ctx, input }) =>
       ctx.feedbackService.submitDecision(input.resultId, input.decision),
@@ -492,7 +499,7 @@ export const verifyRouter = router({
   // A verification session that isn't a live Agent Run (no executor): an external
   // harness creates the run, ingests each check's verdict + evidence, and writes a
   // report — all keyed by verifyRunId.
-  createRun: verifyProcedure
+  createRun: verifyWriteProcedure
     .input(
       z.object({
         // The active scenario's context, rendered as the report's scope header.
@@ -525,7 +532,7 @@ export const verifyRouter = router({
   // results (→ their evidence) and its report via the schema FKs, so one delete
   // tears down the published bundle. Ownership-scoped: resolveVerifyRun 404s a
   // run that isn't the caller's before we touch it.
-  deleteRun: verifyProcedure.input(verifyRunIdInputSchema).mutation(async ({ ctx, input }) => {
+  deleteRun: verifyWriteProcedure.input(verifyRunIdInputSchema).mutation(async ({ ctx, input }) => {
     const run = await resolveVerifyRun(ctx, input.verifyRunId);
 
     await ctx.runModel.delete(run.id);
@@ -576,7 +583,7 @@ export const verifyRouter = router({
     return ctx.resultModel.listByRun(run.id);
   }),
 
-  updateRun: verifyProcedure.input(updateRunInputSchema).mutation(async ({ ctx, input }) => {
+  updateRun: verifyWriteProcedure.input(updateRunInputSchema).mutation(async ({ ctx, input }) => {
     const run = await resolveVerifyRun(ctx, input.verifyRunId);
 
     const updated = await ctx.runModel.update(
@@ -592,7 +599,7 @@ export const verifyRouter = router({
     return { data: updated, success: true };
   }),
 
-  ingestResult: verifyProcedure
+  ingestResult: verifyWriteProcedure
     .input(
       z
         .object({
@@ -646,7 +653,7 @@ export const verifyRouter = router({
   // re-ingest path calls this for cases a later report round dropped, so
   // updating a session in place stays a full replace and never accretes stale
   // checks. resolveCheckResult 404s a result that isn't the caller's.
-  deleteResult: verifyProcedure
+  deleteResult: verifyWriteProcedure
     .input(z.object({ id: z.string() }))
     .mutation(async ({ ctx, input }) => {
       const result = await resolveCheckResult(ctx, input.id);
@@ -655,7 +662,7 @@ export const verifyRouter = router({
       return { id: result.id, success: true };
     }),
 
-  uploadEvidence: verifyProcedure
+  uploadEvidence: verifyWriteProcedure
     .input(uploadEvidenceInputSchema)
     .mutation(async ({ ctx, input }) => {
       const result = await resolveCheckResult(ctx, input.checkResultId);
@@ -679,7 +686,7 @@ export const verifyRouter = router({
    * pre-existing `checkResultId` — solving the run-start handle gap. Evidence
    * is optional (attach mid-run) and verdict is optional (set later by review).
    */
-  submitCheckEvidence: verifyProcedure
+  submitCheckEvidence: verifyWriteProcedure
     .input(
       z
         .object({
@@ -774,7 +781,7 @@ export const verifyRouter = router({
       return ctx.evidenceModel.listByCheckResult(result.id);
     }),
 
-  deleteEvidence: verifyProcedure
+  deleteEvidence: verifyWriteProcedure
     .input(z.object({ id: z.string() }))
     .mutation(async ({ ctx, input }) => {
       const evidence = await ctx.evidenceModel.findById(input.id);
@@ -787,7 +794,7 @@ export const verifyRouter = router({
       return { id: evidence.id, success: true };
     }),
 
-  upsertReport: verifyProcedure
+  upsertReport: verifyWriteProcedure
     .input(
       z.object({
         content: z.string().optional(),
@@ -829,7 +836,7 @@ export const verifyRouter = router({
    * evidence (verdict / stats computed deterministically). Distinct from
    * `upsertReport`, which stores a report a standalone harness computed itself.
    */
-  regenerateReport: verifyProcedure
+  regenerateReport: verifyWriteProcedure
     .input(
       z.object({
         deliverable: z.string(),

@@ -463,3 +463,28 @@ actions can disappear before their confirmation surface opens.
 **Correct approach**: coordinate both surfaces through explicit shared state. Keep
 the hover surface disabled for the complete lifetime of the nested action popover,
 then restore it only after that popover closes.
+
+---
+
+## Case 19 — Calling a server-side permission change "no UI surface" and shipping an API-transcript-only report
+
+**Wrong approach**: for a change that only edits TRPC routers (tightening who may
+mutate a shared resource), classifying the run as backend-only and publishing a
+verify report whose evidence is exclusively curl/API probe transcripts. The user
+opened the report and asked "完全没有截图吗？".
+
+**Why it's wrong**: a permission tightening IS a UI-visible state — the blocked
+user still sees the edit/delete affordances and now gets a rejection (error toast /
+failed action) when clicking them. "The diff touches no .tsx file" does not mean
+"no UI surface"; the UI surface is the product behavior the change alters, not the
+files it edits.
+
+**What it breaks**: the report cannot show what a real blocked user experiences
+(is the rejection surfaced comprehensibly? silently swallowed? a raw error?), and
+it misses UX follow-ups the screenshot would expose (e.g. affordances that should
+be hidden/disabled for users who will always be rejected).
+
+**Correct approach**: for any authorization/permission change, drive the REAL UI
+as the blocked role and screenshot the rejection state (and the allowed role's
+success state) in addition to API probes. If the rejection renders as a raw or
+missing error message, report that as a finding instead of leaving it undiscovered.
