@@ -32,7 +32,12 @@ import { fileChatSelectors, useFileStore } from '@/store/file';
 import { buildMessageContextSelections } from '../../ChatInput/utils/contextSelections';
 import WideScreenContainer from '../../WideScreenContainer';
 import InterventionBar from '../InterventionBar';
-import { dataSelectors, messageStateSelectors, useConversationStore } from '../store';
+import {
+  dataSelectors,
+  messageStateSelectors,
+  useConversationStore,
+  useConversationStoreApi,
+} from '../store';
 import TodoProgress from '../TodoProgress';
 import OpStatusTray from './OpStatusTray';
 import QueueTray from './QueueTray';
@@ -225,6 +230,7 @@ const ChatInput = memo<ChatInputProps>(
     const { t } = useTranslation('chat');
 
     // ConversationStore state
+    const storeApi = useConversationStoreApi();
     const dbMessages = useConversationStore(dataSelectors.dbMessages);
     const context = useConversationStore((s) => s.context);
     const draftKey = useMemo(() => messageMapKey(context), [context]);
@@ -358,6 +364,15 @@ const ChatInput = memo<ChatInputProps>(
         fileStore.clearChatUploadFileList();
         fileStore.clearChatContextSelections();
 
+        // A deferred send was armed from the composer (see `scheduledSendAt`):
+        // park the turn as a `scheduled` topic instead of running it. Send stays
+        // the single commit action — picking a time never dispatches by itself.
+        // Attachments come from the list captured BEFORE the clear above.
+        if (storeApi.getState().scheduledSendAt) {
+          await storeApi.getState().commitScheduledSend(message, currentFileList);
+          return;
+        }
+
         const { contextSelections, pageSelections } =
           buildMessageContextSelections(currentContextList);
 
@@ -370,7 +385,7 @@ const ChatInput = memo<ChatInputProps>(
           pageSelections,
         });
       },
-      [sendMessage, disableQueue, disableSend, isInputQueueBlocked],
+      [sendMessage, storeApi, disableQueue, disableSend, isInputQueueBlocked],
     );
 
     const sendButtonProps: SendButtonProps = {
